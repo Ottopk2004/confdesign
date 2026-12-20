@@ -922,14 +922,14 @@ function render() {
   }
 
   if (mode === "privacy-gate") {
-    const cname = confData && confData.meta && confData.meta.name ? escHtml(confData.meta.name) : "the conference";
-    shell.innerHTML = `<div class="state-screen" style="max-width:520px;margin:40px auto;text-align:left;"><h2>Privacy policy</h2>
-      <p style="margin:0 0 14px;">Before you open ${cname}, please read and accept the privacy policy for using this site.</p>
+    const cname = confData && confData.meta && confData.meta.name ? escHtml(confData.meta.name) : "konferencen";
+    shell.innerHTML = `<div class="state-screen" style="max-width:520px;margin:40px auto;text-align:left;"><h2>Privatlivspolitik</h2>
+      <p style="margin:0 0 14px;">Før du kan åbne ${cname}, skal du have læst og forstået privatlivspolitikken for brugen af denne side.</p>
       <label style="display:flex;gap:10px;align-items:flex-start;cursor:pointer;line-height:1.5;">
         <input type="checkbox" id="privacyGateCheck" onchange="togglePrivacyGateBtn(this.checked)" style="width:20px;height:20px;margin-top:2px;flex-shrink:0;">
-        <span>I have read and understood the <a href="privacy.html?conf=${encodeURIComponent(confSlug||"")}" target="_blank" rel="noopener" style="font-weight:bold;">privacy policy</a>.</span>
+        <span>Jeg har læst og forstået <a href="privacy.html?conf=${encodeURIComponent(confSlug||"")}" target="_blank" rel="noopener" style="font-weight:bold;">privatlivspolitikken</a>.</span>
       </label>
-      <button class="login-btn" id="privacyGateBtn" disabled onclick="acceptPrivacy()" style="margin-top:18px;width:100%;padding:12px 22px;">Continue to the conference</button>
+      <button class="login-btn" id="privacyGateBtn" disabled onclick="acceptPrivacy()" style="margin-top:18px;width:100%;padding:12px 22px;">Fortsæt til konferencen</button>
     </div>`;
     return;
   }
@@ -2181,6 +2181,20 @@ function decideSignup(id, action) {
     .catch(e => { signupMsg = 'Error: ' + e.message; })
     .finally(() => { signupBusy = ''; loadSignups(); });
 }
+function setSignupEmail(id, send) {
+  const inp = document.getElementById('regEmail_' + id);
+  const email = inp ? inp.value.trim() : '';
+  if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { signupMsg = 'Error: Enter a valid e-mail address.'; rerenderOrganizerScroll(); return; }
+  if (send && !email) { signupMsg = 'Error: Enter an e-mail address to send the number to.'; rerenderOrganizerScroll(); return; }
+  signupBusy = id; signupMsg = ''; rerenderOrganizerScroll();
+  fetch(`${PLATFORM_WORKER_URL}/conf/${encodeURIComponent(confSlug)}/signup/decide`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ adminPin: pinInput, id, action: 'setemail', email, sendEmail: !!send, baseUrl: signupBaseUrl() }) })
+    .then(async r => {
+      const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Server error');
+      signupMsg = d.email && d.email.sent === false ? `E-mail saved, but the number could not be sent (${d.email.error}).` : (send ? 'E-mail saved and the number was sent.' : (email ? 'E-mail saved.' : 'E-mail removed.'));
+    })
+    .catch(e => { signupMsg = 'Error: ' + e.message; })
+    .finally(() => { signupBusy = ''; loadSignups(); });
+}
 function applySignupResult(d) {
       // Keep the editor in step with what the server just changed.
       if (d.levelAssignments) { editMeta.levelAssignments = Object.assign({}, d.levelAssignments); confData.meta.levelAssignments = Object.assign({}, d.levelAssignments); }
@@ -2203,7 +2217,7 @@ function createManualSignup() {
   const groups = regGroups();
   const groupKey = m.groupKey || (groups.length === 1 ? groups[0].key : '');
   if (m.name.trim().length < 2) { signupMsg = 'Error: Enter the person\'s name.'; rerenderOrganizerScroll(); return; }
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(m.email.trim())) { signupMsg = 'Error: Enter a valid e-mail address.'; rerenderOrganizerScroll(); return; }
+  if (m.email.trim() && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(m.email.trim())) { signupMsg = 'Error: Enter a valid e-mail address, or leave the field empty.'; rerenderOrganizerScroll(); return; }
   if (!groupKey) { signupMsg = 'Error: Choose a level for this person.'; rerenderOrganizerScroll(); return; }
   m.busy = true; signupMsg = '';
   rerenderOrganizerScroll();
@@ -2214,7 +2228,9 @@ function createManualSignup() {
       applySignupResult(d);
       signupMsg = d.email && d.email.sent === false
         ? `${d.name} was created as #${d.nr}, but the e-mail could not be sent (${d.email.error}). Tell the person their number: ${confSlug.toUpperCase()}${d.nr}.`
-        : `${d.name} was created as #${d.nr} and the number was sent to ${d.emailAddress || m.email.trim()}.`;
+        : d.emailAddress
+        ? `${d.name} was created as #${d.nr} and the number was sent to ${d.emailAddress}.`
+        : `${d.name} was created as #${confSlug.toUpperCase()}${d.nr}. No e-mail is linked, so nothing was sent — hand out the number yourself. You can link an e-mail later under Approved.`;
       manualSignup = { name: '', email: '', groupKey: m.groupKey, busy: false };
       signupFilter = 'approved';
     })
@@ -2226,11 +2242,11 @@ function renderManualSignupForm() {
   const m = manualSignup;
   const opts = (groups.length === 1 ? '' : `<option value="">— choose level —</option>`) + groups.map(g => `<option value="${escHtml(g.key)}" ${(m.groupKey === g.key || groups.length === 1) ? 'selected' : ''}>${escHtml(g.label)}</option>`).join('');
   return `<details class="organizer-module" style="margin:0 0 12px;" ${manualOpen ? 'open' : ''} ontoggle="manualOpen=this.open"><summary>Add a participant manually</summary><div class="organizer-module-body" style="padding:12px 0 0;">
-    <div class="field-hint" style="margin:0 0 8px;">Creates the person straight away, gives them the next free number in their group and e-mails the number to them.</div>
+    <div class="field-hint" style="margin:0 0 8px;">Creates the person straight away and gives them the next free number in their group. The e-mail is optional: with an e-mail the number is sent to the person, without one nothing is sent and you hand out the number yourself.</div>
     <div class="field-group"><label>Name</label><input type="text" maxlength="120" autocomplete="off" value="${escHtml(m.name)}" oninput="manualSignup.name=this.value"></div>
-    <div class="field-group"><label>E-mail</label><input type="email" autocomplete="off" inputmode="email" value="${escHtml(m.email)}" oninput="manualSignup.email=this.value"></div>
+    <div class="field-group"><label>E-mail (optional)</label><input type="email" autocomplete="off" inputmode="email" value="${escHtml(m.email)}" oninput="manualSignup.email=this.value;const b=document.getElementById('manualCreateBtn');if(b&&!manualSignup.busy)b.textContent=this.value.trim()?'Create and e-mail number':'Create participant'"></div>
     <div class="field-group"><label>${groups.length <= 1 ? 'Group' : 'Level'}</label><select onchange="manualSignup.groupKey=this.value">${opts}</select></div>
-    <button class="reg-btn" ${m.busy ? 'disabled' : ''} onclick="createManualSignup()">${m.busy ? 'Creating…' : 'Create and e-mail number'}</button>
+    <button class="reg-btn" id="manualCreateBtn" ${m.busy ? 'disabled' : ''} onclick="createManualSignup()">${m.busy ? 'Creating…' : (m.email.trim() ? 'Create and e-mail number' : 'Create participant')}</button>
   </div></details>` + renderImportSignupForm();
 }
 
@@ -2258,8 +2274,8 @@ async function impTemplate() {
   try {
     const X = await loadXlsxLib();
     const groups = impGroups();
-    const head = ['Name', 'Email'].concat(groups.length > 1 ? ['Group'] : []);
-    const ex = [['Jane Doe', 'jane@example.com'], ['John Smith', 'john@example.com']].map(r => groups.length > 1 ? r.concat([groups[0].label]) : r);
+    const head = ['Name', 'Email (optional)'].concat(groups.length > 1 ? ['Group'] : []);
+    const ex = [['Jane Doe', 'jane@example.com'], ['John Smith', '']].map(r => groups.length > 1 ? r.concat([groups[0].label]) : r);
     const ws = X.utils.aoa_to_sheet([head].concat(ex));
     ws['!cols'] = [{ wch: 28 }, { wch: 34 }, { wch: 24 }];
     const wb = X.utils.book_new(); X.utils.book_append_sheet(wb, ws, 'Participants');
@@ -2281,16 +2297,16 @@ async function impPick(input) {
       start = 1;
       const find = re => h.findIndex(x => re.test(x));
       ci = { name: find(/^(name|navn)/), email: find(/^(e-?mail|mail)/), group: find(/^(group|level|gruppe|niveau|class|klasse)/) };
-      if (ci.name < 0 || ci.email < 0) throw new Error('Could not find the columns "Name" and "Email" in the first row.');
+      if (ci.name < 0) throw new Error('Could not find the column "Name" in the first row.');
     }
     const seen = new Set(), rows = [];
     data.slice(start).forEach((r, i) => {
-      const name = String(r[ci.name] || '').trim(), email = String(r[ci.email] || '').trim().toLowerCase();
+      const name = String(r[ci.name] || '').trim(), email = ci.email >= 0 ? String(r[ci.email] || '').trim().toLowerCase() : '';
       if (!name && !email) return;
       const gTxt = ci.group >= 0 ? String(r[ci.group] || '').trim() : '';
       const row = { line: start + i + 1, name, email, groupText: gTxt, groupKey: '', status: 'ready', msg: '' };
       if (name.length < 2) { row.status = 'error'; row.msg = 'Missing name'; }
-      else if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { row.status = 'error'; row.msg = 'Invalid e-mail'; }
+      else if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { row.status = 'error'; row.msg = 'Invalid e-mail'; }
       else if (seen.has(email)) { row.status = 'error'; row.msg = 'Duplicate e-mail in file'; }
       else {
         const g = impResolveGroup(gTxt);
@@ -2314,7 +2330,8 @@ async function impRun() {
   const todo = imp.rows.filter(r => r.status === 'ready');
   if (!todo.length) return;
   if (todo.some(r => !impEffectiveGroup(r))) { imp.err = 'Choose a default group (or fill in the Group column) so everyone can be placed.'; rerenderOrganizerScroll(); return; }
-  if (!confirm(`Create ${todo.length} participant(s) and e-mail each their number?`)) return;
+  const withMail = todo.filter(r => r.email).length;
+  if (!confirm(`Create ${todo.length} participant(s)? ${withMail} will get their number by e-mail${todo.length - withMail ? `, ${todo.length - withMail} have no e-mail (nothing is sent)` : ''}.`)) return;
   imp.busy = true; imp.err = ""; imp.done = 0; imp.total = todo.length; rerenderOrganizerScroll();
   let ok = 0, mailFail = 0;
   for (const r of todo) {
@@ -2323,6 +2340,7 @@ async function impRun() {
       const d = await resp.json().catch(() => ({}));
       if (!resp.ok) throw new Error(d.error || 'Server error');
       r.status = 'created'; r.nr = d.nr; ok++;
+      r.mailed = !!(d.email && d.email.sent);
       if (d.email && d.email.sent === false) { r.status = 'created-nomail'; r.msg = 'Created, but the e-mail failed: ' + (d.email.error || ''); mailFail++; }
     } catch (e) {
       r.status = 'error'; r.msg = e.message;
@@ -2333,7 +2351,8 @@ async function impRun() {
     await new Promise(res => setTimeout(res, 650)); // stay under the e-mail provider's rate limit
   }
   imp.busy = false;
-  imp.summary = `${ok} of ${todo.length} created${mailFail ? `, ${mailFail} without a delivered e-mail (tell them their number)` : ''}${ok < todo.length ? `, ${todo.length - ok} failed (see the list)` : ''}.`;
+  const noMail = todo.filter(r => r.status === 'created' && !r.email).length;
+  imp.summary = `${ok} of ${todo.length} created${noMail ? ` (${noMail} without e-mail — hand out their numbers yourself)` : ''}${mailFail ? `, ${mailFail} without a delivered e-mail (tell them their number)` : ''}${ok < todo.length ? `, ${todo.length - ok} failed (see the list)` : ''}.`;
   rerenderOrganizerScroll();
   loadSignups();
 }
@@ -2341,18 +2360,18 @@ function impReset() { imp = { open: true, rows: [], defaultGroup: imp.defaultGro
 function renderImportSignupForm() {
   const groups = impGroups();
   const ready = imp.rows.filter(r => r.status === 'ready').length;
-  const badge = r => r.status === 'created' ? `<span style="color:#16805b;font-weight:bold">✔ #${r.nr}</span>` : r.status === 'created-nomail' ? `<span style="color:#b36b00;font-weight:bold">#${r.nr} ⚠ ${escHtml(r.msg)}</span>` : r.status === 'error' ? `<span style="color:#b3261e">${escHtml(r.msg)}</span>` : '<span style="opacity:.6">ready</span>';
+  const badge = r => r.status === 'created' ? `<span style="color:#16805b;font-weight:bold">✔ #${r.nr}${r.email ? '' : ' (no e-mail)'}</span>` : r.status === 'created-nomail' ? `<span style="color:#b36b00;font-weight:bold">#${r.nr} ⚠ ${escHtml(r.msg)}</span>` : r.status === 'error' ? `<span style="color:#b3261e">${escHtml(r.msg)}</span>` : '<span style="opacity:.6">ready</span>';
   const table = imp.rows.length ? `<div style="overflow:auto;max-height:340px;border:1px solid var(--pf-border);border-radius:8px;margin:10px 0;"><table style="border-collapse:collapse;width:100%;font-size:var(--fs-small);"><thead><tr>${['#', 'Name', 'E-mail', 'Group', 'Status'].map(h => `<th style="position:sticky;top:0;background:var(--pf-gray);text-align:left;padding:6px 8px;border-bottom:2px solid var(--pf-border);">${h}</th>`).join('')}</tr></thead><tbody>${imp.rows.map(r => `<tr><td style="padding:6px 8px;border-bottom:1px solid var(--pf-border);">${r.line}</td><td style="padding:6px 8px;border-bottom:1px solid var(--pf-border);">${escHtml(r.name)}</td><td style="padding:6px 8px;border-bottom:1px solid var(--pf-border);">${escHtml(r.email)}</td><td style="padding:6px 8px;border-bottom:1px solid var(--pf-border);">${escHtml(r.groupText || '')}</td><td style="padding:6px 8px;border-bottom:1px solid var(--pf-border);">${badge(r)}</td></tr>`).join('')}</tbody></table></div>` : '';
   const defaultSel = groups.length > 1 ? `<div class="field-group"><label>Group for rows without a Group value</label><select onchange="imp.defaultGroup=this.value">${groups.map(g => `<option value="${escHtml(g.key)}" ${(imp.defaultGroup || groups[0].key) === g.key ? 'selected' : ''}>${escHtml(g.label)}</option>`).join('')}</select></div>` : '';
   return `<details class="organizer-module" style="margin:0 0 12px;" ${imp.open ? 'open' : ''} ontoggle="imp.open=this.open"><summary>Import participants from Excel</summary><div class="organizer-module-body" style="padding:12px 0 0;">
-    <div class="field-hint" style="margin:0 0 8px;">Upload an .xlsx file with a <b>Name</b> column and an <b>Email</b> column in the first row${groups.length > 1 ? ' (and optionally a <b>Group</b> column)' : ''}. Each person gets the next free number and an e-mail with it. Download the template to get the right format.</div>
+    <div class="field-hint" style="margin:0 0 8px;">Upload an .xlsx file with a <b>Name</b> column and, optionally, an <b>Email</b> column in the first row${groups.length > 1 ? ' (and optionally a <b>Group</b> column)' : ''}. Each person gets the next free number. People with an e-mail get it sent; people without one are still created and you hand out their number yourself. Download the template to get the right format.</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;"><button type="button" class="reg-btn ghost" onclick="impTemplate()">⬇ Download template</button></div>
     <div class="field-group"><label>Excel file (.xlsx)</label><input type="file" id="impFile" accept=".xlsx,.xls,.csv" onchange="impPick(this)" ${imp.busy ? 'disabled' : ''}></div>
     ${imp.err ? `<div class="save-status error">${escHtml(imp.err)}</div>` : ''}
     ${imp.rows.length ? `<div class="field-hint">${escHtml(imp.fileName)}: ${imp.rows.length} row(s), ${ready} ready${imp.rows.length - ready ? `, ${imp.rows.filter(r => r.status === 'error').length} with problems` : ''}.</div>${defaultSel}${table}` : ''}
     ${imp.busy ? `<div class="field-hint">Creating… ${imp.done} / ${imp.total}</div>` : ''}
     ${imp.summary ? `<div class="save-status">${escHtml(imp.summary)}</div>` : ''}
-    ${imp.rows.length ? `<div style="display:flex;gap:8px;flex-wrap:wrap;"><button type="button" class="reg-btn" ${imp.busy || !ready ? 'disabled' : ''} onclick="impRun()">${imp.busy ? 'Working…' : `Create ${ready} and e-mail numbers`}</button><button type="button" class="reg-btn ghost" ${imp.busy ? 'disabled' : ''} onclick="impReset()">Clear</button></div>` : ''}
+    ${imp.rows.length ? `<div style="display:flex;gap:8px;flex-wrap:wrap;"><button type="button" class="reg-btn" ${imp.busy || !ready ? 'disabled' : ''} onclick="impRun()">${imp.busy ? 'Working…' : `Create ${ready} participant${ready === 1 ? '' : 's'}`}</button><button type="button" class="reg-btn ghost" ${imp.busy ? 'disabled' : ''} onclick="impReset()">Clear</button></div>` : ''}
   </div></details>`;
 }
 async function exportSignups(scope) {
@@ -2401,8 +2420,9 @@ function renderRegistrationsTab() {
         : `<select id="regGroup_${r.id}" ${busy ? 'disabled' : ''}>${opts}</select><button class="reg-btn" ${busy ? 'disabled' : ''} onclick="decideSignup('${r.id}','approve')">Approve anyway</button><button class="reg-btn danger" ${busy ? 'disabled' : ''} onclick="decideSignup('${r.id}','delete')">Delete</button>`;
     const att = r.attachment ? `<br>📎 <a href="#" onclick="downloadSignupAttachment('${r.id}');return false;">${escHtml(r.attachment.name || 'attachment.pdf')}</a> <span>(${Math.max(1, Math.round((r.attachment.size || 0) / 1024))} KB)</span>` : '';
     return `<div class="reg-card"><h3>${badge}${escHtml(r.name)}</h3>
-      <div class="reg-meta">${escHtml(r.email)}${details ? ' · ' + details : ''}<br>Group: <b>${escHtml(r.groupLabel || 'not chosen')}</b>${signupFilter === 'all' ? ' · Status: <b>' + statusPill + '</b>' : ''} · Registered ${escHtml(String(r.createdAt || '').slice(0, 10))}${r.notes ? `<br><i>${escHtml(r.notes)}</i>` : ''}${att}</div>
-      <div class="reg-actions">${actions}${busy ? '<span class="reg-meta">Working…</span>' : ''}</div></div>`;
+      <div class="reg-meta">${r.email ? escHtml(r.email) : '<i>No e-mail linked</i>'}${details ? ' · ' + details : ''}<br>Group: <b>${escHtml(r.groupLabel || 'not chosen')}</b>${signupFilter === 'all' ? ' · Status: <b>' + statusPill + '</b>' : ''} · Registered ${escHtml(String(r.createdAt || '').slice(0, 10))}${r.notes ? `<br><i>${escHtml(r.notes)}</i>` : ''}${att}</div>
+      <div class="reg-actions">${actions}${busy ? '<span class="reg-meta">Working…</span>' : ''}</div>
+      ${r.status === 'approved' ? `<div class="reg-actions" style="margin-top:8px;"><input type="email" id="regEmail_${r.id}" placeholder="Link an e-mail (optional)" value="${escHtml(r.email || '')}" autocomplete="off" style="flex:1;min-width:180px;padding:8px;border:1px solid var(--pf-border);border-radius:6px;font:inherit;"><button class="reg-btn ghost" ${busy ? 'disabled' : ''} onclick="setSignupEmail('${r.id}',false)">Save e-mail</button><button class="reg-btn ghost" ${busy ? 'disabled' : ''} onclick="setSignupEmail('${r.id}',true)">Save and send number</button></div>` : ''}</div>`;
   };
   return `
     <div class="section-title" style="margin:0 0 8px;">Registrations</div>
@@ -3994,7 +4014,7 @@ function liveBreakoutHtml() {
 loadConference();
 </script>
 
-<footer style="flex:0 0 100%;text-align:center;padding:18px 12px 28px;font-size:12px;color:#656B85;"><a id="siteFooterPrivacy" href="privacy.html" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;">Privacy policy</a> · <a href="dpa.html" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;">Data Processing Agreement</a></footer>
+<footer style="flex:0 0 100%;text-align:center;padding:18px 12px 28px;font-size:12px;color:#656B85;"><a id="siteFooterPrivacy" href="privacy.html" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;">Privatlivspolitik</a></footer>
 <script>(function(){try{var c=new URLSearchParams(location.search).get("conf");if(c)document.getElementById("siteFooterPrivacy").href="privacy.html?conf="+encodeURIComponent(c);}catch(e){}})();</script>
 </body>
 </html>
