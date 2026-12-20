@@ -2181,6 +2181,27 @@ function decideSignup(id, action) {
     .catch(e => { signupMsg = 'Error: ' + e.message; })
     .finally(() => { signupBusy = ''; loadSignups(); });
 }
+function signupDuplicates() {
+  if (!signupData) return [];
+  const seen = new Map(), dups = [];
+  (signupData.requests || []).filter(r => r.status === 'approved' && r.nr != null).forEach(r => {
+    const role = r.groupKey === 'faculty' ? 'f' : r.groupKey === 'observer' ? 'o' : 'p', k = role + r.nr;
+    if (seen.has(k)) dups.push(r); else seen.set(k, r);
+  });
+  return dups;
+}
+function fixDuplicateNumbers() {
+  if (!confirm('Give everyone who shares a number a new, free number? The earliest person keeps theirs. People who were already e-mailed the wrong number must be told.')) return;
+  signupBusy = 'fix'; signupMsg = ''; rerenderOrganizerScroll();
+  fetch(`${PLATFORM_WORKER_URL}/conf/${encodeURIComponent(confSlug)}/signup/fixnumbers`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ adminPin: pinInput }) })
+    .then(async r => {
+      const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Server error');
+      applySignupResult(d);
+      signupMsg = d.moved && d.moved.length ? `Fixed ${d.moved.length} number(s): ` + d.moved.map(m => `${m.name} #${m.from} → #${m.to}`).join(', ') + '.' : 'No duplicate numbers found.';
+    })
+    .catch(e => { signupMsg = 'Error: ' + e.message; })
+    .finally(() => { signupBusy = ''; loadSignups(); });
+}
 function setSignupEmail(id, send) {
   const inp = document.getElementById('regEmail_' + id);
   const email = inp ? inp.value.trim() : '';
@@ -2427,6 +2448,7 @@ function renderRegistrationsTab() {
   return `
     <div class="section-title" style="margin:0 0 8px;">Registrations</div>
     ${levelsUnsaved() ? `<div class="save-status error" style="margin-bottom:10px;">You have unsaved changes to the levels. Press <b>Save changes</b> (under General) before they can be used here.</div>` : ''}
+    ${signupDuplicates().length ? `<div class="save-status error" style="margin-bottom:10px;"><b>${signupDuplicates().length} person(s) share a number with someone else.</b> <button class="reg-btn" style="margin-top:8px;" ${signupBusy ? 'disabled' : ''} onclick="fixDuplicateNumbers()">Fix duplicate numbers</button></div>` : ''}
     ${renderManualSignupForm()}
     <div class="field-hint" style="margin:0 0 10px;">${capLine || 'Set participant numbers under General.'}${sm.waitlist ? ` &nbsp;·&nbsp; On waiting list: <b>${sm.waitlist}</b>` : ''}</div>
     <div class="level-chips">${chip('pending', 'Pending', sm.pending)}${chip('approved', 'Approved', sm.approved)}${chip('waitlist', 'Waiting list', sm.waitlist || 0)}${chip('rejected', 'Rejected', sm.rejected)}${chip('all', 'All', sm.pending + sm.approved + sm.rejected + (sm.waitlist || 0))}</div>
